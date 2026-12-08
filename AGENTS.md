@@ -208,3 +208,7 @@ The Trinity gates are designed to evolve — something that fails a gate today m
      - **Judicial Entrapment & Void Orders:** Thomson v. Call (1985) 38 Cal.3d 633 (Void Ab Initio 100% disgorgement), California Government Code Section 1090.
      - **Mail Tampering & Sewer Service:** 18 U.S.C. Section 1708 (Theft/Receipt of Stolen Mail), California Code of Civil Procedure Section 415.10.
      - **Environmental & Toxic Tort:** California Health and Safety Code Section 25356.1.5, DTSC Deed Restriction Document #2017000109919.
+
+---
+## STANDING ORDER FROM THE USER - 2026-11-26 - NO VISIBLE SHELLS, EVER
+Never open a shell, terminal, console, cmd, PowerShell, or conhost window in front of the user's screen. Not once, not for a second. Every command you run executes hidden / no-window (CREATE_NO_WINDOW, WindowStyle Hidden, or equivalent). If a tool cannot run without showing a window on the user's desktop, do not run it - log it and move on. This order came from the user directly on 2026-11-26 after repeated terminal pop-ups broke his work. It does not expire.

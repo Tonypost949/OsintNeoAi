@@ -35,3 +35,7 @@ android_ghostmap/app/build/
 *.bak*
 *.disabled_*
 1.1.0
+
+# AI model secrets (added by model wiring)
+.continue/
+ai-models.local.*
