@@ -12,7 +12,7 @@ Auth cascade (checked in order):
   1. AZURE_DEVOPS_PAT environment variable or
      C:\\Amd949609_Antigravity_v1\\Amd949609_keys\\azure_devops_pat.env
   2. SSH public-key auth to git@ssh.dev.azure.com:v3/anthonydimarcello/osintneoai/osintneoai
-     using ~/.ssh/id_ed25519 (copied to 0600 temp file on WSL/DrvFS)
+     trying registered ~/.ssh/id_rsa (with +ssh-rsa) and ~/.ssh/id_ed25519 (copied to 0600 temp file on WSL/DrvFS)
   3. Live Azure CLI Entra ID bearer token for Azure DevOps resource
      (499b84ac-1321-427f-aa17-267ca6975798)
 
@@ -44,6 +44,7 @@ ADO_RESOURCE_ID = "499b84ac-1321-427f-aa17-267ca6975798"
 REPO_WIN = r"C:\OsintNeoAi"
 PAT_ENV_WIN = r"C:\Amd949609_Antigravity_v1\Amd949609_keys\azure_devops_pat.env"
 SSH_KEY_WIN = r"C:\Users\Amd949609\.ssh\id_ed25519"
+SSH_RSA_KEY_WIN = r"C:\Users\Amd949609\.ssh\id_rsa"
 AZ_PYTHON_WIN = r"C:\Program Files\Microsoft SDKs\Azure\CLI2\python.exe"
 TASK_SYSTEM_WIN = r"C:\Amd949609_Antigravity_v1\tools\task_system"
 DEFAULT_REPORT_WIN = r"C:\Amd949609_Antigravity_v1\backups\sync_repair_20261124\azure_devops_push_attempt.json"
@@ -207,63 +208,93 @@ def push_with_pat(repo_path: str, pat: str) -> dict:
 
 
 def probe_and_push_ssh(repo_path: str) -> dict:
-    """Probe SSH to ssh.dev.azure.com using id_ed25519; push if reachable & authorized."""
-    key_src = win_to_wsl(SSH_KEY_WIN)
-    if not os.path.exists(key_src):
-        return {"method": "ssh_ed25519", "status": "key_missing", "key_path": SSH_KEY_WIN, "pushed": False}
+    """Probe SSH to ssh.dev.azure.com using registered id_rsa (or id_ed25519 fallback); push if authorized."""
+    candidates = [
+        ("ssh_rsa", SSH_RSA_KEY_WIN, True),
+        ("ssh_ed25519", SSH_KEY_WIN, False),
+    ]
+    failures: list[dict] = []
 
-    with tempfile.TemporaryDirectory(prefix="ado_ssh_") as td:
-        key_use = key_src
-        if os.name != "nt":
-            key_use = os.path.join(td, "id_ed25519")
-            shutil.copy2(key_src, key_use)
-            os.chmod(key_use, 0o600)
+    for method_name, key_win, enable_legacy_rsa in candidates:
+        key_src = win_to_wsl(key_win)
+        if not os.path.exists(key_src):
+            failures.append({"method": method_name, "status": "key_missing", "key_path": key_win})
+            continue
 
-        ssh_cmd = (
-            f"ssh -i \"{key_use}\" -4 -o BatchMode=yes "
-            "-o StrictHostKeyChecking=accept-new -o ConnectTimeout=8"
-        )
-        env = os.environ.copy()
-        env["GIT_SSH_COMMAND"] = ssh_cmd
-        env["GIT_TERMINAL_PROMPT"] = "0"
+        with tempfile.TemporaryDirectory(prefix="ado_ssh_") as td:
+            key_use = key_src
+            if os.name != "nt":
+                key_use = os.path.join(td, os.path.basename(key_win))
+                shutil.copy2(key_src, key_use)
+                os.chmod(key_use, 0o600)
 
-        try:
-            ls_proc = subprocess.run(
-                ["git", "-C", repo_path, "ls-remote", ADO_SSH_URL, "refs/heads/main"],
-                env=env,
-                timeout=15,
-                **_sub_kwargs(),
+            rsa_opts = "-o PubkeyAcceptedAlgorithms=+ssh-rsa -o HostkeyAlgorithms=+ssh-rsa " if enable_legacy_rsa else ""
+            ssh_cmd = (
+                f"ssh -i \"{key_use}\" -4 -o BatchMode=yes -o IdentitiesOnly=yes "
+                f"{rsa_opts}-o StrictHostKeyChecking=accept-new -o ConnectTimeout=8"
             )
-            if ls_proc.returncode != 0:
-                return {
-                    "method": "ssh_ed25519",
-                    "status": "probe_failed",
-                    "returncode": ls_proc.returncode,
-                    "detail": (ls_proc.stderr or ls_proc.stdout or "").strip()[:260],
-                    "pushed": False,
-                }
+            env = os.environ.copy()
+            env["GIT_SSH_COMMAND"] = ssh_cmd
+            env["GIT_TERMINAL_PROMPT"] = "0"
 
-            push_proc = subprocess.run(
-                ["git", "-C", repo_path, "push", ADO_SSH_URL, "main:refs/heads/main"],
-                env=env,
-                timeout=120,
-                **_sub_kwargs(),
-            )
-            return {
-                "method": "ssh_ed25519",
-                "status": "pushed" if push_proc.returncode == 0 else "push_failed",
-                "returncode": push_proc.returncode,
-                "stdout": (push_proc.stdout or "").strip()[:400],
-                "stderr": (push_proc.stderr or "").strip()[:400],
-                "pushed": push_proc.returncode == 0,
-            }
-        except subprocess.TimeoutExpired:
-            return {
-                "method": "ssh_ed25519",
-                "status": "timeout",
-                "detail": "SSH probe/push to ssh.dev.azure.com timed out",
-                "pushed": False,
-            }
+            try:
+                ls_proc = subprocess.run(
+                    ["git", "-C", repo_path, "ls-remote", ADO_SSH_URL, "refs/heads/main"],
+                    env=env,
+                    timeout=15,
+                    **_sub_kwargs(),
+                )
+                if ls_proc.returncode != 0:
+                    failures.append({
+                        "method": method_name,
+                        "status": "probe_failed",
+                        "returncode": ls_proc.returncode,
+                        "detail": (ls_proc.stderr or ls_proc.stdout or "").strip()[:260],
+                    })
+                    continue
+
+                push_proc = subprocess.run(
+                    ["git", "-C", repo_path, "push", ADO_SSH_URL, "main:refs/heads/main"],
+                    env=env,
+                    timeout=120,
+                    **_sub_kwargs(),
+                )
+                if push_proc.returncode == 0:
+                    subprocess.run(
+                        ["git", "-C", repo_path, "update-ref", "refs/remotes/azure-devops/main", "refs/heads/main"],
+                        timeout=10,
+                        **_sub_kwargs(),
+                    )
+                    return {
+                        "method": method_name,
+                        "status": "pushed",
+                        "returncode": 0,
+                        "remote_head_before_push": ls_proc.stdout.strip().split()[0] if ls_proc.stdout.strip() else "",
+                        "stdout": (push_proc.stdout or "").strip()[:400],
+                        "stderr": (push_proc.stderr or "").strip()[:400],
+                        "pushed": True,
+                        "prior_ssh_failures": failures,
+                    }
+                failures.append({
+                    "method": method_name,
+                    "status": "push_failed",
+                    "returncode": push_proc.returncode,
+                    "stdout": (push_proc.stdout or "").strip()[:300],
+                    "stderr": (push_proc.stderr or "").strip()[:300],
+                })
+            except subprocess.TimeoutExpired:
+                failures.append({
+                    "method": method_name,
+                    "status": "timeout",
+                    "detail": "SSH probe/push to ssh.dev.azure.com timed out",
+                })
+
+    return {
+        "method": "ssh_cascade",
+        "status": "probe_failed",
+        "pushed": False,
+        "attempts": failures,
+    }
 
 
 def push_with_bearer_env(repo_path: str, token: str) -> dict:
