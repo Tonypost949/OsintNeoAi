@@ -1,0 +1,44 @@
+name: Mirror Main to Azure DevOps
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mirror-azure-devops:
+    runs-on: ubuntu-latest
+    env:
+      ADO_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+    steps:
+      - name: Check Azure DevOps PAT secret
+        id: check_pat
+        run: |
+          if [ -z "${ADO_PAT}" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::AZURE_DEVOPS_PAT repository secret is not yet set; skipping Azure DevOps mirror push."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout full history
+        if: steps.check_pat.outputs.configured == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Push main to Azure DevOps mirror
+        if: steps.check_pat.outputs.configured == 'true'
+        run: |
+          AUTH_B64=$(printf ':%s' "${ADO_PAT}" | base64 -w 0)
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0="http.https://dev.azure.com.extraHeader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: Basic ${AUTH_B64}"
+          export GIT_CONFIG_KEY_1="http.version"
+          export GIT_CONFIG_VALUE_1="HTTP/1.1"
+          git push --force-with-lease https://dev.azure.com/anthonydimarcello/osintneoai/_git/osintneoai HEAD:refs/heads/main
