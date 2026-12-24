@@ -1,0 +1,60 @@
+# OsintNeoAi — validate only. No deploy.
+trigger:
+  branches:
+    include:
+      - main
+pr: none
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    displayName: Checkout
+
+  - task: UsePythonVersion@0
+    displayName: Use Python 3.12
+    inputs:
+      versionSpec: '3.12'
+
+  - script: |
+      python -m pip install --upgrade pip
+      if [ -f requirements.txt ]; then pip install -r requirements.txt; else echo "no root requirements.txt - skipping"; fi
+    displayName: Install requirements if present
+
+  - script: |
+      python - <<'PY'
+      import compileall, sys
+      ok = compileall.compile_dir('.', quiet=1, maxlevels=4)
+      print('compileall:', ok)
+      sys.exit(0 if ok else 1)
+      PY
+    displayName: Python syntax check
+
+  - script: |
+      python - <<'PY'
+      import os, re, sys
+      missing=[]
+      for root,dirs,files in os.walk('.'):
+          dirs[:]=[d for d in dirs if d not in {'.git','node_modules'}]
+          for f in files:
+              if f.endswith(('.html','.md')):
+                  p=os.path.join(root,f)
+                  try: t=open(p,encoding='utf-8',errors='ignore').read()
+                  except Exception: continue
+                  for m in re.findall(r'(?:href|src)="([^"#]+)"',t):
+                      if m.startswith(('http://','https://','mailto:','data:','//')): continue
+                      target=os.path.normpath(os.path.join(root,m.split('?')[0]))
+                      if not os.path.exists(target): missing.append((p,m))
+      print(f'broken local links: {len(missing)}')
+      for p,m in missing[:50]: print(p,'->',m)
+      # report only; do not fail the build on legacy links
+      PY
+    displayName: Static link/file check (report only)
+
+  - task: PublishPipelineArtifact@1
+    displayName: Publish repo artifact
+    inputs:
+      targetPath: '$(Build.SourcesDirectory)'
+      artifact: 'osintneoai-validate'
+      publishLocation: 'pipeline'
